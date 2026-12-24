@@ -38,18 +38,38 @@ class TesteServidor(unittest.TestCase):
     def test_emissor_recebe_a_falha(self):
         imp = self.b.rodar("INSERT INTO impressora(nome,camera_id) VALUES('Ender',?)", self.b.salvar_camera('C', 'webcam', '0'))
         a = self.b.registrar(imp, 'aviso', 'x', .9)
-        pedir = lambda **d: self.acao('emissor', dict(vistos=[], impressoras=['Ender 3'], **d))[1]
+        pedir = lambda **d: self.acao('emissor', dict(vistos=[], impressoras=[dict(id=4, nome='Ender 3')], **d))[1]
         r = pedir(); self.assertEqual((r['falhas'], r['impressoras'], r['pai']), ([], 1, 77))  # silencioso: não sai nada
         self.assertFalse(self.api.deve_tocar())
         self.acao('modo', dict(silencioso=False)); f = pedir()['falhas']
         self.assertEqual([x['impressora'] for x in f], ['Ender']); self.assertRegex(f[0]['ref'], rf'^{a}-\d+$')
         self.assertTrue(self.api.deve_tocar())
-        self.acao('emissor', dict(vistos=[f[0]['ref']])); self.assertFalse(self.api.deve_tocar())  # lido no Emissor3D: para o som
-        self.assertEqual(json.loads(self.pedir('/api/estado')[1])['nomes'], [])
-        pedir(); self.assertEqual(json.loads(self.pedir('/api/estado')[1])['nomes'], ['Ender 3'])
+        self.acao('emissor', dict(vistos=[f[0]['ref']], impressoras=[])); self.assertFalse(self.api.deve_tocar())  # lido no Emissor3D: para o som
+        self.assertEqual(json.loads(self.pedir('/api/estado')[1])['emissor'], [])
+        pedir(); self.assertEqual(json.loads(self.pedir('/api/estado')[1])['emissor'], [dict(id=4, nome='Ender 3')])
         self.acao('responder', dict(id=a, resposta='falso')); self.assertEqual(pedir()['falhas'], [])
-        for d in (dict(vistos='x'), dict(vistos=[1]), dict(impressoras=None)): self.assertEqual(self.acao('emissor', d)[0], 400)
-        self.assertEqual(self.pedir('/api/emissor', {'vistos': []}, **{'X-Vigia': '0'})[0], 403)
+        for d in (dict(vistos='x', impressoras=[]), dict(vistos=[1], impressoras=[]), dict(vistos=[]), dict(vistos=[], impressoras=['Ender']), dict(vistos=[], impressoras=[dict(id='4', nome='x')])): self.assertEqual(self.acao('emissor', d)[0], 400)
+        self.assertEqual(self.pedir('/api/emissor', {'vistos': [], 'impressoras': []}, **{'X-Vigia': '0'})[0], 403)
+    def test_vinculo_com_o_cadastro_do_emissor(self):
+        c = self.b.salvar_camera('C', 'webcam', '0')
+        emissor = lambda *l: self.acao('emissor', dict(vistos=[], impressoras=[dict(id=k, nome=n) for k, n in l]))[1]
+        self.assertEqual(emissor((4, 'Ender 3'), (5, 'A1'))['vinculadas'], [])
+        nova = lambda **d: self.acao('impressora', dict(camera_id=c, area=[0, 0, 1, 1], sensibilidade='media', **d))
+        s, i = nova(emissor_id=4); self.assertEqual(s, 200); self.assertEqual(self.b.impressoras()[0]['nome'], 'Ender 3')
+        self.assertEqual(nova(emissor_id=4)[0], 400)    # um cadastro, uma vigia
+        self.assertEqual(nova(emissor_id=99)[0], 400)
+        self.assertEqual(nova(emissor_id=4, id=i['id'])[0], 200)  # editar a mesma pode
+        self.assertEqual(emissor((4, 'Ender 3'))['vinculadas'], [dict(id=4, situacao='desligada')])
+        self.acao('ligar', dict(id=i['id'], ligada=True))
+        self.assertEqual(emissor((4, 'Ender da frente'))['vinculadas'], [dict(id=4, situacao='vigiando')])
+        self.assertEqual(self.b.impressoras()[0]['nome'], 'Ender da frente')
+        self.cam.erro = True; self.assertTrue(esperar(lambda: self.api.situacao(self.b.impressoras()[0]) == 'sem_imagem'))
+        self.assertEqual(emissor()['vinculadas'], []); x = self.b.impressoras()[0]  # excluída no Emissor3D
+        self.assertEqual((x['emissor_id'], x['vigiando']), (None, 1))
+    def test_banco_antigo_ganha_o_vinculo(self):
+        with tempfile.TemporaryDirectory() as t:
+            b = Banco(t); b.rodar('ALTER TABLE impressora DROP COLUMN emissor_id'); b.c.close()
+            b = Banco(t); self.assertTrue(b.ler("SELECT 1 FROM pragma_table_info('impressora') WHERE name='emissor_id'")); b.c.close()
     def test_camera_que_nao_funciona_nao_salva(self):
         self.cam.erro = True
         self.assertEqual(self.acao('camera', dict(nome='C', tipo='link', endereco='http://h/'))[0], 400); self.assertEqual(self.b.cameras(), [])

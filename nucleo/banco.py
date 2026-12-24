@@ -23,6 +23,8 @@ class Banco:
             criado REAL NOT NULL, motivo TEXT NOT NULL, texto TEXT, nota REAL, arquivo TEXT, resposta TEXT);
           CREATE INDEX IF NOT EXISTS ix_registro ON registro(motivo, resposta);
           CREATE TABLE IF NOT EXISTS ajuste(chave TEXT PRIMARY KEY, valor TEXT);''')
+        if not self.ler("SELECT 1 FROM pragma_table_info('impressora') WHERE name='emissor_id'"):
+            self.rodar('ALTER TABLE impressora ADD COLUMN emissor_id INTEGER')  # cadastro correspondente no Emissor3D
 
     def ler(self, sql, *p):
         with self.trava:

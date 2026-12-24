@@ -40,7 +40,7 @@ PENDENTES = "r.motivo='aviso' AND r.resposta IS NULL AND r.criado>?"
 class Api:
     def __init__(self, banco, vigia, pai=None):
         self.b, self.v, self.pai = banco, vigia, pai
-        self.vistos, self.nomes = set(), []  # avisos lidos no Emissor3D; impressoras cadastradas lá
+        self.vistos, self.cadastro = set(), {}  # avisos lidos no Emissor3D; impressoras de lá (id: nome)
 
     def impressora(self, d):
         r = self.b.ler('SELECT * FROM impressora WHERE id=? AND ativa=1', inteiro(d, 'id'))
@@ -58,7 +58,7 @@ class Api:
             i.update(nota=e.nota, problema=e.problema, duvida=e.regra.em_duvida, aviso=avisos.get(i['id']),
                      ha=None if e.ultima is None else round(time.monotonic() - e.ultima))
             lista.append(i)
-        return dict(impressoras=lista, nomes=self.nomes, resumo=self.b.resumo(), capacidade=self.v.capacidade(), silencioso=self.silencioso(),
+        return dict(impressoras=lista, emissor=[dict(id=k, nome=n) for k, n in self.cadastro.items()], resumo=self.b.resumo(), capacidade=self.v.capacidade(), silencioso=self.silencioso(),
                     cameras=self.b.ler('SELECT id, nome, tipo FROM camera ORDER BY nome COLLATE NOCASE'))
 
     def registros(self, qual):
@@ -86,7 +86,13 @@ class Api:
         self.b.rodar('DELETE FROM camera WHERE id=?', id)
 
     def salvar_impressora(self, d):
-        nome, cam, sens = texto(d, 'nome', 'o nome da impressora'), inteiro(d, 'camera_id'), d.get('sensibilidade')
+        cam, sens = inteiro(d, 'camera_id'), d.get('sensibilidade')
+        vinculo = inteiro(d, 'emissor_id') if d.get('emissor_id') else None
+        if vinculo is None: nome = texto(d, 'nome', 'o nome da impressora')
+        elif vinculo not in self.cadastro: raise Erro('Esta impressora não está mais no Emissor3D.')
+        elif self.b.ler('SELECT 1 FROM impressora WHERE emissor_id=? AND ativa=1 AND id<>?', vinculo, d.get('id') or 0):
+            raise Erro('Esta impressora do Emissor3D já está no Vigia.')
+        else: nome = self.cadastro[vinculo]
         if sens not in LIMITES: raise Erro('Escolha a sensibilidade.')
         if not self.b.cameras(cam): raise Erro('Escolha a câmera.')
         try: x, y, w, h = (float(v) for v in d['area'])
@@ -95,10 +101,10 @@ class Api:
             raise Erro('A área marcada é pequena demais ou saiu da imagem.')
         if d.get('id'):
             i = self.impressora(d)
-            self.b.rodar('UPDATE impressora SET nome=?,camera_id=?,x=?,y=?,w=?,h=?,sensibilidade=? WHERE id=?', nome, cam, x, y, w, h, sens, i['id'])
+            self.b.rodar('UPDATE impressora SET nome=?,camera_id=?,x=?,y=?,w=?,h=?,sensibilidade=?,emissor_id=? WHERE id=?', nome, cam, x, y, w, h, sens, vinculo, i['id'])
             self.v.ligar(i['id'], i['vigiando'])  # recomeça a conta com a área nova
             return dict(id=i['id'])
-        return dict(id=self.b.rodar('INSERT INTO impressora(nome,camera_id,x,y,w,h,sensibilidade) VALUES(?,?,?,?,?,?,?)', nome, cam, x, y, w, h, sens))
+        return dict(id=self.b.rodar('INSERT INTO impressora(nome,camera_id,x,y,w,h,sensibilidade,emissor_id) VALUES(?,?,?,?,?,?,?,?)', nome, cam, x, y, w, h, sens, vinculo))
 
     def remover_impressora(self, d):
         i = self.impressora(d); self.v.ligar(i['id'], False)
@@ -114,11 +120,28 @@ class Api:
 
     def emissor(self, d):
         """O Emissor3D pergunta de tempos em tempos. Em modo silencioso nenhuma falha sai daqui."""
-        vistos, nomes = d.get('vistos', []), d.get('impressoras', [])
-        if not all(isinstance(l, list) and all(isinstance(x, str) for x in l) for l in (vistos, nomes)): raise Erro('Pedido inválido.')
-        self.vistos, self.nomes = set(vistos), [n[:100] for n in nomes[:200]]
-        return dict(pai=self.pai, impressoras=len(self.b.impressoras()),
+        vistos, lista = d.get('vistos'), d.get('impressoras')
+        if not (isinstance(vistos, list) and all(isinstance(x, str) for x in vistos) and isinstance(lista, list) and
+                all(isinstance(x, dict) and type(x.get('id')) is int and isinstance(x.get('nome'), str) for x in lista)):
+            raise Erro('Pedido inválido.')
+        self.vistos, self.cadastro = set(vistos), {x['id']: x['nome'][:100] for x in lista}
+        self.acompanhar_cadastro()
+        imps = self.b.impressoras()
+        return dict(pai=self.pai, impressoras=len(imps),
+                    vinculadas=[dict(id=i['emissor_id'], situacao=self.situacao(i)) for i in imps if i['emissor_id']],
                     falhas=[] if self.silencioso() else [dict(ref=ref(r), impressora=r['nome']) for r in self.pendentes(7 * 86400)])
+
+    def acompanhar_cadastro(self):
+        """Nome mudado no Emissor3D muda aqui; impressora que saiu de lá perde o vínculo, mas continua vigiada."""
+        for i in self.b.impressoras():
+            if not i['emissor_id']: continue
+            nome = self.cadastro.get(i['emissor_id'])
+            if nome is None: self.b.rodar('UPDATE impressora SET emissor_id=NULL WHERE id=?', i['id'])
+            elif nome != i['nome']: self.b.rodar('UPDATE impressora SET nome=? WHERE id=?', nome, i['id'])
+
+    def situacao(self, i):
+        if not i['vigiando']: return 'desligada'
+        return 'sem_imagem' if self.v.estado(i['id']).problema else 'vigiando'
 
     def pendentes(self, segundos):
         return self.b.ler('SELECT r.id, r.criado, i.nome FROM registro r JOIN impressora i ON i.id=r.impressora_id '

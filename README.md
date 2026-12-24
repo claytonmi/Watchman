@@ -47,6 +47,10 @@ Com a pasta empacotada (`empacotar.ps1` gera `%USERPROFILE%\Vigia-pronto\vigia`)
 abre o Vigia sem janela na porta 8611, com dados próprios, e mostra as falhas no sininho. Os dois fecham juntos. São
 programas separados: conversam só por HTTP neste computador (`POST /api/emissor`).
 
+Cada impressora do Vigia pode ser **vinculada a um cadastro do Emissor3D**: o nome acompanha o de lá, e a lista de
+impressoras do Emissor3D mostra se ela está sendo vigiada. `http://127.0.0.1:8611/?impressora=ID` abre a tela já nessa
+impressora. Se o cadastro for excluído, o vínculo se desfaz e a vigia continua.
+
 ## Como decide
 
 Uma foto a cada 10 s, ou mais espaçada se houver muitas impressoras (3 s quando há suspeita). Avisa com 4 das últimas 5 fotos suspeitas. A impressora fica
