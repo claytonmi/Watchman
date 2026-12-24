@@ -31,6 +31,9 @@ As configurações da primeira tabela são estimativas a partir desse notebook; 
 
 ## Usar
 
+Para levar a outro computador, use a pasta empacotada (`empacotar.ps1`): ela já tem tudo, sem instalar Python. Os
+passos abaixo são para rodar pelo código, depois de preparar o ambiente (veja **Para desenvolver**).
+
 1. Abra `Abrir-Vigia.cmd`. A tela abre no navegador (http://127.0.0.1:8610). A janela preta precisa ficar aberta.
 2. Em **Câmeras**, cadastre a webcam ou o link da câmera IP.
 3. Em **Impressoras**, cadastre a impressora e arraste na imagem para marcar só a mesa dela. Uma câmera pode
@@ -50,6 +53,11 @@ programas separados: conversam só por HTTP neste computador (`POST /api/emissor
 Cada impressora do Vigia pode ser **vinculada a um cadastro do Emissor3D**: o nome acompanha o de lá, e a lista de
 impressoras do Emissor3D mostra se ela está sendo vigiada. `http://127.0.0.1:8611/?impressora=ID` abre a tela já nessa
 impressora. Se o cadastro for excluído, o vínculo se desfaz e a vigia continua.
+
+## Testar sem impressora
+
+Em `teste-sem-impressora`, coloque duas fotos, `normal.png` e `falha.png`, e abra `Abrir-camera-de-teste.cmd`. No Vigia,
+cadastre a câmera por link com `http://localhost:8620/foto`. O botão da página troca a foto normal pela de falha.
 
 ## Como decide
 

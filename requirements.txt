@@ -1,5 +1,5 @@
-numpy
-opencv-python-headless
-psutil
-onnxruntime
-msvc-runtime
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+psutil==7.2.2
+onnxruntime==1.32.0
+msvc-runtime==14.51.36231
