@@ -1,0 +1,67 @@
+import json, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from nucleo.banco import Banco
+from nucleo.vigia import Vigia
+from servidor import Api, criar
+from testes.test_vigia import Fixas, Notas, esperar
+
+
+class TesteServidor(unittest.TestCase):
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory(); self.b = Banco(self.t.name); self.cam, self.mod = Fixas(), Notas()
+        self.v = Vigia(self.b, self.mod, self.cam, normal=.05, duvida=.03); self.v.iniciar()
+        self.api = Api(self.b, self.v, 77); self.s = criar(0, self.api); threading.Thread(target=self.s.serve_forever, daemon=True).start()
+    def tearDown(self): self.s.shutdown(); self.s.server_close(); self.v.parar(); time.sleep(.15); self.b.c.close(); self.t.cleanup()
+    def pedir(self, c, d=None, **h):
+        cab = {'X-Vigia': '1', **h} if d is not None else h
+        r = urllib.request.Request(f'http://127.0.0.1:{self.s.server_port}{c}', None if d is None else json.dumps(d).encode(), cab)
+        try:
+            with urllib.request.urlopen(r, timeout=5) as x: return x.status, x.read()
+        except urllib.error.HTTPError as e: return e.code, e.read()
+    def acao(self, c, d): s, b = self.pedir('/api/' + c, d); return s, json.loads(b)
+
+    def test_fluxo_completo(self):
+        _, c = self.acao('camera', dict(nome='C', tipo='link', endereco='http://u:segredo@h/'))
+        imp = dict(nome='X', camera_id=c['id'], area=[0, 0, .5, .5], sensibilidade='media')
+        _, i = self.acao('impressora', imp)
+        self.assertEqual(self.pedir(f"/api/camera/{c['id']}")[0], 200)
+        self.mod.valor = .9; self.acao('ligar', dict(id=i['id'], ligada=True))
+        self.assertTrue(esperar(lambda: self.b.resumo()['conferir'] == 1))
+        corpo = self.pedir('/api/estado')[1]; self.assertNotIn(b'segredo', corpo)
+        a = json.loads(corpo)['impressoras'][0]['aviso']
+        self.assertEqual(self.pedir(f'/api/registro/{a}')[1][:2], b'\xff\xd8')
+        self.assertEqual(self.acao('responder', dict(id=a, resposta='falso'))[0], 200); self.assertEqual(self.b.resumo()['falsos'], 1)
+        self.assertEqual(self.acao('camera/remover', dict(id=c['id']))[0], 400)
+        self.assertEqual(self.acao('perdida', dict(id=i['id']))[0], 200); self.assertEqual(self.b.resumo()['perdidas'], 1)
+        for l in ('conferir', 'amostras', 'historico'): self.assertEqual(self.pedir('/api/registros?lista=' + l)[0], 200)
+    def test_emissor_recebe_a_falha(self):
+        imp = self.b.rodar("INSERT INTO impressora(nome,camera_id) VALUES('Ender',?)", self.b.salvar_camera('C', 'webcam', '0'))
+        a = self.b.registrar(imp, 'aviso', 'x', .9)
+        pedir = lambda **d: self.acao('emissor', dict(vistos=[], impressoras=['Ender 3'], **d))[1]
+        r = pedir(); self.assertEqual((r['falhas'], r['impressoras'], r['pai']), ([], 1, 77))  # silencioso: não sai nada
+        self.assertFalse(self.api.deve_tocar())
+        self.acao('modo', dict(silencioso=False)); f = pedir()['falhas']
+        self.assertEqual([x['impressora'] for x in f], ['Ender']); self.assertRegex(f[0]['ref'], rf'^{a}-\d+$')
+        self.assertTrue(self.api.deve_tocar())
+        self.acao('emissor', dict(vistos=[f[0]['ref']])); self.assertFalse(self.api.deve_tocar())  # lido no Emissor3D: para o som
+        self.assertEqual(json.loads(self.pedir('/api/estado')[1])['nomes'], [])
+        pedir(); self.assertEqual(json.loads(self.pedir('/api/estado')[1])['nomes'], ['Ender 3'])
+        self.acao('responder', dict(id=a, resposta='falso')); self.assertEqual(pedir()['falhas'], [])
+        for d in (dict(vistos='x'), dict(vistos=[1]), dict(impressoras=None)): self.assertEqual(self.acao('emissor', d)[0], 400)
+        self.assertEqual(self.pedir('/api/emissor', {'vistos': []}, **{'X-Vigia': '0'})[0], 403)
+    def test_camera_que_nao_funciona_nao_salva(self):
+        self.cam.erro = True
+        self.assertEqual(self.acao('camera', dict(nome='C', tipo='link', endereco='http://h/'))[0], 400); self.assertEqual(self.b.cameras(), [])
+    def test_outro_site_nao_manda(self):
+        self.assertEqual(self.pedir('/api/modo', {'silencioso': False}, **{'X-Vigia': '0'})[0], 403)
+        self.assertEqual(self.pedir('/api/estado', Host='mau.exemplo')[0], 403); self.assertEqual(self.b.ajuste('silencioso', '1'), '1')
+    def test_pedidos_invalidos(self):
+        c = self.b.salvar_camera('C', 'webcam', '0')
+        for a, d in (('impressora', dict(nome='X', camera_id=c, area=[0, 0, 2, 1], sensibilidade='media')), ('impressora', dict(nome='', camera_id=c)),
+                     ('ligar', {}), ('ligar', dict(id=99)), ('responder', dict(id=1, resposta='x')), ('modo', [1])):
+            self.assertEqual(self.acao(a, d)[0], 400, (a, d))
+        for p in ('/api/registro/../../servidor.py', '/web/index.html', '/api/registros?lista=x'): self.assertEqual(self.pedir(p)[0], 404)
+
+
+if __name__ == '__main__': unittest.main()
