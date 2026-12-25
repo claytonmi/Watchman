@@ -46,13 +46,27 @@ No modo silencioso (padrão) ele só anota. Fora dele, toca um som a cada 30 s a
 
 ## Com o Emissor3D
 
-Com a pasta empacotada (`empacotar.ps1` gera `%USERPROFILE%\Vigia-pronto\vigia`) ao lado do programa, o Emissor3D
-abre o Vigia sem janela na porta 8611, com dados próprios, e mostra as falhas no sininho. Os dois fecham juntos. São
+O Emissor3D baixa o Vigia na hora, grátis: em cada impressora há o botão **Câmera do Vigia**. Na primeira vez ele
+baixa o `Vigia-<versão>.zip` da Release deste repositório, confere a assinatura e o SHA-256 e instala na pasta de
+dados dele. Versão nova é baixada em segundo plano e trocada na próxima abertura. Para testar sem baixar, a pasta
+empacotada (`%USERPROFILE%\Vigia-pronto\vigia`) pode ficar ao lado do `.exe` do Emissor3D.
+
+O Emissor3D abre o Vigia sem janela na porta 8611, com dados próprios, e mostra as falhas no sininho. Os dois fecham juntos. São
 programas separados: conversam só por HTTP neste computador (`POST /api/emissor`).
 
 Cada impressora do Vigia pode ser **vinculada a um cadastro do Emissor3D**: o nome acompanha o de lá, e a lista de
 impressoras do Emissor3D mostra se ela está sendo vigiada. `http://127.0.0.1:8611/?impressora=ID` abre a tela já nessa
 impressora. Se o cadastro for excluído, o vínculo se desfaz e a vigia continua.
+
+## Publicar uma versão
+
+1. Suba `VERSAO` em `nucleo/__init__.py` (o zip e a Release usam o mesmo número).
+2. `empacotar.ps1`: gera o Vigia, confere se ele abre (`Vigia.exe --conferir`, que carrega o modelo e faz uma
+   análise) e cria `%USERPROFILE%\Vigia-pronto\Vigia-<versão>.zip`, mostrando o tamanho e o SHA-256.
+3. No Emissor3D: `instalador\publicar-vigia.ps1 -Zip <o zip> -Versao <versão>` cria a Release `v<versão>` aqui e o
+   `vigia.json` assinado; depois publique o site.
+
+Sem janela, os erros da abertura vão para `vigia.log`, na pasta de dados.
 
 ## Testar sem impressora
 
@@ -81,7 +95,7 @@ fotos sem resposta são limitadas a 3.000; as marcadas nunca são apagadas.
 | `servidor.py`, `web/index.html` | API local e tela |
 
 Ambiente: Python 3.12 em `%USERPROFILE%\.venvs\vigia`, com `requirements.txt`.
-O modelo (193 MB) não fica no repositório: `python -m nucleo.modelo` baixa da página oficial e confere a assinatura. Para empacotar, também `pyinstaller`. Testes: `python -m unittest discover testes`.
+O modelo (193 MB) não fica no repositório: `python -m nucleo.modelo` baixa da página oficial e confere a assinatura. Para empacotar, também `pyinstaller`. Testes: `python -m unittest discover testes` (o `testes/test_pacote.py` roda até sem o ambiente).
 
 ## Licença e créditos
 

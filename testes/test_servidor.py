@@ -3,7 +3,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from nucleo.banco import Banco
 from nucleo.vigia import Vigia
-from servidor import Api, criar
+from nucleo import VERSAO
+from servidor import Api, conferir, criar
 from testes.test_vigia import Fixas, Notas, esperar
 
 
@@ -40,6 +41,7 @@ class TesteServidor(unittest.TestCase):
         a = self.b.registrar(imp, 'aviso', 'x', .9)
         pedir = lambda **d: self.acao('emissor', dict(vistos=[], impressoras=[dict(id=4, nome='Ender 3')], **d))[1]
         r = pedir(); self.assertEqual((r['falhas'], r['impressoras'], r['pai']), ([], 1, 77))  # silencioso: não sai nada
+        self.assertEqual(r['versao'], VERSAO)
         self.assertFalse(self.api.deve_tocar())
         self.acao('modo', dict(silencioso=False)); f = pedir()['falhas']
         self.assertEqual([x['impressora'] for x in f], ['Ender']); self.assertRegex(f[0]['ref'], rf'^{a}-\d+$')
@@ -82,6 +84,24 @@ class TesteServidor(unittest.TestCase):
                      ('ligar', {}), ('ligar', dict(id=99)), ('responder', dict(id=1, resposta='x')), ('modo', [1])):
             self.assertEqual(self.acao(a, d)[0], 400, (a, d))
         for p in ('/api/registro/../../servidor.py', '/web/index.html', '/api/registros?lista=x'): self.assertEqual(self.pedir(p)[0], 404)
+
+    def test_versao_na_tela(self):
+        self.assertEqual(json.loads(self.pedir('/api/estado')[1])['versao'], VERSAO)
+
+
+class TesteConferir(unittest.TestCase):
+    """Vigia.exe --conferir: prova que o pacote abre antes de publicar."""
+    def test_tudo_certo(self):
+        self.assertEqual(conferir(Notas), [])
+    def test_modelo_que_nao_carrega(self):
+        def quebrado(): raise RuntimeError('arquivo estragado')
+        e = conferir(quebrado); self.assertEqual(len(e), 1); self.assertIn('modelo', e[0])
+    def test_nota_fora_da_faixa(self):
+        class Doido:
+            def nota(self, img): return 7.0
+        self.assertTrue(conferir(Doido))
+    def test_sem_a_tela(self):
+        with tempfile.TemporaryDirectory() as t: self.assertTrue(any('tela' in x for x in conferir(Notas, Path(t))))
 
 
 if __name__ == '__main__': unittest.main()

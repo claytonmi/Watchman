@@ -3,6 +3,7 @@ import argparse, json, logging, os, sys, threading, time, webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from nucleo import VERSAO
 from nucleo.banco import Banco
 from nucleo.cameras import ErroCamera, validar
 from nucleo.regra import LIMITES
@@ -58,7 +59,7 @@ class Api:
             i.update(nota=e.nota, problema=e.problema, duvida=e.regra.em_duvida, aviso=avisos.get(i['id']),
                      ha=None if e.ultima is None else round(time.monotonic() - e.ultima))
             lista.append(i)
-        return dict(impressoras=lista, emissor=[dict(id=k, nome=n) for k, n in self.cadastro.items()], resumo=self.b.resumo(), capacidade=self.v.capacidade(), silencioso=self.silencioso(),
+        return dict(versao=VERSAO, impressoras=lista, emissor=[dict(id=k, nome=n) for k, n in self.cadastro.items()], resumo=self.b.resumo(), capacidade=self.v.capacidade(), silencioso=self.silencioso(),
                     cameras=self.b.ler('SELECT id, nome, tipo FROM camera ORDER BY nome COLLATE NOCASE'))
 
     def registros(self, qual):
@@ -127,7 +128,7 @@ class Api:
         self.vistos, self.cadastro = set(vistos), {x['id']: x['nome'][:100] for x in lista}
         self.acompanhar_cadastro()
         imps = self.b.impressoras()
-        return dict(pai=self.pai, impressoras=len(imps),
+        return dict(pai=self.pai, versao=VERSAO, impressoras=len(imps),
                     vinculadas=[dict(id=i['emissor_id'], situacao=self.situacao(i)) for i in imps if i['emissor_id']],
                     falhas=[] if self.silencioso() else [dict(ref=ref(r), impressora=r['nome']) for r in self.pendentes(7 * 86400)])
 
@@ -226,6 +227,19 @@ def tocar(api):
             time.sleep(29)
 
 
+def conferir(criar_modelo, raiz=RAIZ):
+    """Vigia.exe --conferir: o pacote abre? Confere a tela e faz uma análise com o modelo. Lista os problemas."""
+    erros = []
+    if not (raiz / 'web' / 'index.html').is_file(): erros.append('Falta a tela (web/index.html).')
+    try:
+        import numpy as np
+        nota = criar_modelo().nota(np.zeros((416, 416, 3), np.uint8))
+        if not 0 <= nota <= 1: erros.append(f'O modelo respondeu uma nota impossível ({nota}).')
+    except Exception as e:
+        erros.append(f'O modelo de reconhecimento não carregou: {e}')
+    return erros
+
+
 def fechar_com(pid):
     """Aberto pelo Emissor3D: quando ele fecha (ou trava), o Vigia fecha junto."""
     import ctypes
@@ -243,23 +257,38 @@ if __name__ == '__main__':
     p.add_argument('--dados', default=str(Path.home() / 'Vigia-dados'))
     p.add_argument('--sem-navegador', action='store_true')
     p.add_argument('--pai', type=int, help='número do processo que abriu o Vigia')
+    p.add_argument('--conferir', action='store_true', help='só confere se o pacote abre (tela e modelo) e sai')
     a = p.parse_args()
+    # sem janela, o log é o único lugar onde um erro da abertura aparece
+    Path(a.dados).mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(filename=Path(a.dados) / 'vigia.log', level=logging.WARNING, format='%(asctime)s %(message)s')
+    try:
+        from nucleo.modelo import ARQUIVO, ModeloObico  # puxa o OpenCV e o onnxruntime: falta de DLL aparece aqui
+    except Exception:
+        logging.exception('O Vigia %s não abriu: faltam partes do programa', VERSAO); raise SystemExit(1)
+    if a.conferir:
+        erros = conferir(ModeloObico)
+        for e in erros: logging.error('--conferir: %s', e)
+        print('\n'.join(erros) or f'Vigia {VERSAO}: tudo certo.')
+        raise SystemExit(1 if erros else 0)
     if a.pai: threading.Thread(target=fechar_com, args=(a.pai,), daemon=True).start()
     url = f'http://127.0.0.1:{a.porta}/'
     import psutil
-    from nucleo.modelo import ARQUIVO, ModeloObico
     if not ARQUIVO.exists():
+        logging.error('Falta o modelo de reconhecimento em %s.', ARQUIVO)
         print('Falta o modelo de reconhecimento. Rode: python -m nucleo.modelo'); raise SystemExit(1)
     try:
         api = Api(None, None, a.pai); srv = criar(a.porta, api)
     except OSError:
+        logging.warning('A porta %s já está em uso (outro Vigia aberto?).', a.porta)
         print('O Vigia já está aberto.')
         if not a.sem_navegador: webbrowser.open(url)
         raise SystemExit(1 if a.sem_navegador else 0)
-    Path(a.dados).mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(filename=Path(a.dados) / 'vigia.log', level=logging.WARNING, format='%(asctime)s %(message)s')
     psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
-    api.b = Banco(a.dados); api.v = Vigia(api.b, ModeloObico()); api.v.iniciar()
+    try:
+        api.b = Banco(a.dados); api.v = Vigia(api.b, ModeloObico()); api.v.iniciar()
+    except Exception:
+        logging.exception('O Vigia %s não abriu', VERSAO); raise SystemExit(1)
     threading.Thread(target=tocar, args=(api,), daemon=True).start()
     print(f'Vigia aberto em {url}\nFeche esta janela para parar.', flush=True)
     if not a.sem_navegador: webbrowser.open(url)
