@@ -62,9 +62,11 @@ class Api:
         return dict(versao=VERSAO, impressoras=lista, emissor=[dict(id=k, nome=n) for k, n in self.cadastro.items()], resumo=self.b.resumo(), capacidade=self.v.capacidade(), silencioso=self.silencioso(),
                     cameras=self.b.ler('SELECT id, nome, tipo FROM camera ORDER BY nome COLLATE NOCASE'))
 
-    def registros(self, qual):
+    def registros(self, qual, emissor=None):
+        """Os 60 mais novos da lista; com emissor, só os da impressora com esse id no Emissor3D."""
+        filtro, args = ('', ()) if emissor is None else (' AND i.emissor_id=?', (emissor,))
         return self.b.ler('SELECT r.id, r.criado, r.motivo, r.texto, r.nota, r.arquivo IS NOT NULL foto, r.resposta, i.nome, r.impressora_id, i.emissor_id '
-                          f'FROM registro r JOIN impressora i ON i.id=r.impressora_id WHERE {LISTAS[qual]} ORDER BY r.id DESC LIMIT 60')
+                          f'FROM registro r JOIN impressora i ON i.id=r.impressora_id WHERE {LISTAS[qual]}{filtro} ORDER BY r.id DESC LIMIT 60', *args)
 
     def foto_da_camera(self, id):
         c = self.b.cameras(id)
@@ -187,8 +189,11 @@ def criar(porta, api):
             if p == '/': return self.enviar(200, (RAIZ / 'web/index.html').read_bytes(), 'text/html; charset=utf-8')
             if p == '/api/estado': return self.enviar(200, api.estado())
             if p == '/api/registros':
-                q = parse_qs(u.query).get('lista', [''])[0]
-                return self.enviar(200, api.registros(q)) if q in LISTAS else self.enviar(404, {})
+                qs = parse_qs(u.query); q = qs.get('lista', [''])[0]
+                if q not in LISTAS: return self.enviar(404, {})
+                e = qs.get('emissor', [None])[0]
+                if e is not None and not (e.isdigit() and e.isascii() and int(e) > 0): raise Erro('Pedido inválido.')
+                return self.enviar(200, api.registros(q, None if e is None else int(e)))
             partes = p.strip('/').split('/')
             if len(partes) == 4 and partes[1] == 'camera' and partes[2].isdigit() and partes[3] == 'atual':
                 if not api.b.cameras(int(partes[2])): return self.enviar(404, dict(erro='Câmera não encontrada.'))

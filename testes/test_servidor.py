@@ -101,6 +101,19 @@ class TesteServidor(unittest.TestCase):
         a = self.b.registrar(i, 'aviso', 'x', .9)
         l = json.loads(self.pedir('/api/registros?lista=conferir')[1])
         self.assertEqual([(r['id'], r['impressora_id'], r['emissor_id']) for r in l], [(a, i, 4)])
+    def test_registros_de_uma_impressora_so(self):
+        c = self.b.salvar_camera('C', 'webcam', '0')
+        i = self.b.rodar("INSERT INTO impressora(nome,camera_id,emissor_id) VALUES('Ender',?,4)", c)
+        j = self.b.rodar("INSERT INTO impressora(nome,camera_id,emissor_id) VALUES('A1',?,5)", c)
+        a = self.b.registrar(i, 'aviso', 'x', .9)
+        for _ in range(70): self.b.registrar(j, 'aviso', 'y', .9)  # a outra enche o limite de 60
+        lista = lambda q: json.loads(self.pedir('/api/registros?lista=conferir' + q)[1])
+        self.assertEqual([r['id'] for r in lista('&emissor=4')], [a])
+        self.assertEqual(len(lista('&emissor=5')), 60)
+        self.assertEqual(lista('&emissor=9'), [])
+        self.assertNotIn(a, [r['id'] for r in lista('')])  # sem o filtro, como antes
+        for q in ('&emissor=x', '&emissor=0', '&emissor=-4', '&emissor=4%20OR%201=1'):
+            self.assertEqual(self.pedir('/api/registros?lista=conferir' + q)[0], 400, q)
 
 
 class TesteConferir(unittest.TestCase):
