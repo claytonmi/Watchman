@@ -143,6 +143,8 @@ class Api:
             elif nome != i['nome']: self.b.rodar('UPDATE impressora SET nome=? WHERE id=?', nome, i['id'])
 
     def situacao(self, i):
+        """Mesmo no modo silencioso: o painel do Emissor3D mostra a impressora com aviso sem resposta."""
+        if self.b.ler("SELECT 1 FROM registro WHERE impressora_id=? AND motivo='aviso' AND resposta IS NULL", i['id']): return 'falha'
         if not i['vigiando']: return 'desligada'
         return 'sem_imagem' if self.v.estado(i['id']).problema else 'vigiando'
 

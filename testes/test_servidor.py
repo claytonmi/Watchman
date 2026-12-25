@@ -65,6 +65,10 @@ class TesteServidor(unittest.TestCase):
         self.acao('ligar', dict(id=i['id'], ligada=True))
         self.assertEqual(emissor((4, 'Ender da frente'))['vinculadas'], [dict(id=4, situacao='vigiando')])
         self.assertEqual(self.b.impressoras()[0]['nome'], 'Ender da frente')
+        a = self.b.registrar(i['id'], 'aviso', 'x', .9)  # aviso sem resposta: o painel do Emissor3D mostra a falha
+        self.assertEqual(emissor((4, 'Ender da frente'))['vinculadas'], [dict(id=4, situacao='falha')])
+        self.acao('responder', dict(id=a, resposta='falso'))
+        self.assertEqual(emissor((4, 'Ender da frente'))['vinculadas'], [dict(id=4, situacao='vigiando')])
         self.cam.erro = True; self.assertTrue(esperar(lambda: self.api.situacao(self.b.impressoras()[0]) == 'sem_imagem'))
         self.assertEqual(emissor()['vinculadas'], []); x = self.b.impressoras()[0]  # excluída no Emissor3D
         self.assertEqual((x['emissor_id'], x['vigiando']), (None, 1))
