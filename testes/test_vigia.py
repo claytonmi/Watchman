@@ -99,11 +99,25 @@ class TesteCameras(unittest.TestCase):
 class TesteVigia(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.TemporaryDirectory(); self.b = Banco(self.t.name); self.cam, self.mod = Fixas(), Notas()
-        c = self.b.salvar_camera('C', 'link', 'http://u:segredo@h/')
+        c = self.c = self.b.salvar_camera('C', 'link', 'http://u:segredo@h/')
         self.i = [self.b.rodar('INSERT INTO impressora(nome,camera_id,vigiando) VALUES(?,?,1)', n, c) for n in 'AB']
         self.v = Vigia(self.b, self.mod, self.cam, normal=.05, duvida=.03, sem_imagem=.4, amostra=999); self.v.iniciar()
     def tearDown(self): self.v.parar(); time.sleep(.15); self.b.c.close(); self.t.cleanup()
     def n(self, m): return len(self.b.ler('SELECT * FROM registro WHERE motivo=?', m))
+    def desligar_todas(self):
+        for i in self.i: self.v.ligar(i, False)
+        time.sleep(.2)
+    def test_foto_atual_reaproveita_a_da_vigia(self):
+        self.assertTrue(esperar(lambda: self.cam.pedidos >= 1)); time.sleep(.1); self.desligar_todas()
+        n = self.cam.pedidos
+        self.assertEqual(self.v.foto_atual(self.c, idade=60)[:2], b'\xff\xd8')
+        self.assertEqual(self.cam.pedidos, n)  # a foto que a vigia já tirou: nenhuma a mais
+    def test_foto_atual_tira_nova_quando_velha(self):
+        self.desligar_todas(); n = self.cam.pedidos
+        self.cam.img = np.random.default_rng(2).integers(0, 255, (720, 1280, 3), np.uint8)
+        img = cv2.imdecode(np.frombuffer(self.v.foto_atual(self.c, idade=0), np.uint8), cv2.IMREAD_COLOR)
+        self.assertEqual(self.cam.pedidos, n + 1)
+        self.assertEqual(img.shape[1], 640)  # reduzida: a janela do Emissor3D é pequena
     def test_endereco_protegido(self):
         self.assertNotIn(b'segredo', (Path(self.t.name) / 'vigia.db').read_bytes())
         self.assertEqual(cofre.abrir(cofre.proteger('ação')), 'ação')

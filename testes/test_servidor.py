@@ -85,6 +85,14 @@ class TesteServidor(unittest.TestCase):
             self.assertEqual(self.acao(a, d)[0], 400, (a, d))
         for p in ('/api/registro/../../servidor.py', '/web/index.html', '/api/registros?lista=x'): self.assertEqual(self.pedir(p)[0], 404)
 
+    def test_foto_atual_da_camera(self):
+        _, c = self.acao('camera', dict(nome='C', tipo='link', endereco='http://h/'))
+        s, corpo = self.pedir(f"/api/camera/{c['id']}/atual"); self.assertEqual((s, corpo[:2]), (200, b'\xff\xd8'))
+        self.assertEqual(self.pedir('/api/camera/999/atual')[0], 404)
+        self.cam.erro = True
+        s, corpo = self.pedir(f"/api/camera/{c['id']}/atual?t=1"); self.assertEqual(s, 200)  # ainda guardada (menos de 10 s)
+        self.v.ultimas.clear()
+        s, corpo = self.pedir(f"/api/camera/{c['id']}/atual"); self.assertEqual(s, 400); self.assertIn('Sem conexão', json.loads(corpo)['erro'])
     def test_versao_na_tela(self):
         self.assertEqual(json.loads(self.pedir('/api/estado')[1])['versao'], VERSAO)
 

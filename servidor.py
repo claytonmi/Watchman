@@ -190,6 +190,9 @@ def criar(porta, api):
                 q = parse_qs(u.query).get('lista', [''])[0]
                 return self.enviar(200, api.registros(q)) if q in LISTAS else self.enviar(404, {})
             partes = p.strip('/').split('/')
+            if len(partes) == 4 and partes[1] == 'camera' and partes[2].isdigit() and partes[3] == 'atual':
+                if not api.b.cameras(int(partes[2])): return self.enviar(404, dict(erro='Câmera não encontrada.'))
+                return self.enviar(200, api.v.foto_atual(int(partes[2])), 'image/jpeg')
             if len(partes) == 3 and partes[2].isdigit():
                 if partes[1] == 'camera': return self.enviar(200, api.foto_da_camera(int(partes[2])), 'image/jpeg')
                 if partes[1] == 'registro':

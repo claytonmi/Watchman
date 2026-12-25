@@ -9,6 +9,7 @@ from .ritmo import intervalo, maximo
 NORMAL, DUVIDA = 10.0, 3.0      # segundos entre fotos
 SEM_IMAGEM = 60.0               # avisa depois disso sem foto que sirva
 AMOSTRA = 300.0                 # guarda uma foto de vez em quando, para medir os acertos
+LARGURA_ATUAL = 640             # foto atual para a janela do Emissor3D: pequena
 log = logging.getLogger('vigia')
 
 
@@ -28,6 +29,7 @@ class Vigia:
         self.b, self.modelo, self.cameras = banco, modelo, cameras or Cameras()
         self.normal, self.duvida, self.sem_imagem, self.t_amostra = normal, duvida, sem_imagem, amostra
         self.estados, self.proxima, self.ocupadas, self.falhas = {}, {}, set(), {}
+        self.ultimas = {}  # câmera: (quando, jpeg) da última foto, para o Emissor3D mostrar
         self.trava, self.fim = threading.RLock(), threading.Event()
         self.baixar, self.analistas = ThreadPoolExecutor(8), threading.Semaphore(getattr(modelo, 'simultaneas', 2))
         self.custo = modelo.medir() if hasattr(modelo, 'medir') else 0.0  # segundos por foto
@@ -84,6 +86,7 @@ class Vigia:
             try:
                 img = self.cameras.foto(cam['tipo'], cam['endereco'])
                 self.falhas[camera_id] = 0
+                self._guardar(camera_id, img)
             except ErroCamera as e:
                 self.falhas[camera_id] = n = self.falhas.get(camera_id, 0) + 1
                 espera = max(self.espera, min(self.normal * 2 ** n, self.normal * 6))  # câmera com defeito é tentada menos vezes
@@ -102,6 +105,21 @@ class Vigia:
                 self.ocupadas.discard(camera_id)
                 if camera_id in self.proxima:
                     self.proxima[camera_id] = max(inicio + espera, time.monotonic())
+
+    def _guardar(self, camera_id, img):
+        a, l = img.shape[:2]
+        if l > LARGURA_ATUAL: img = cv2.resize(img, (LARGURA_ATUAL, max(1, round(a * LARGURA_ATUAL / l))), interpolation=cv2.INTER_AREA)
+        dados = jpeg(img, 80)
+        with self.trava: self.ultimas[camera_id] = (time.monotonic(), dados)
+        return dados
+
+    def foto_atual(self, camera_id, idade=10.0):
+        """A última foto da câmera; mais velha que idade (vigia desligada), tira outra. Levanta ErroCamera."""
+        with self.trava: guardada = self.ultimas.get(camera_id)
+        if guardada and time.monotonic() - guardada[0] < idade: return guardada[1]
+        cam = self.b.cameras(camera_id)
+        if not cam: raise ErroCamera('Câmera não encontrada.')
+        return self._guardar(camera_id, self.cameras.foto(cam[0]['tipo'], cam[0]['endereco']))
 
     def capacidade(self):
         return dict(intervalo=round(self.espera), maximo=maximo(self.custo), ms=round(self.custo * 1000))
