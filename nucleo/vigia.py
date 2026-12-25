@@ -115,7 +115,10 @@ class Vigia:
 
     def foto_atual(self, camera_id, idade=10.0):
         """A última foto da câmera; mais velha que idade (vigia desligada), tira outra. Levanta ErroCamera."""
-        with self.trava: guardada = self.ultimas.get(camera_id)
+        with self.trava: guardada, vigiada = self.ultimas.get(camera_id), camera_id in self.proxima
+        if vigiada:  # a vigia já fotografa no ritmo dela (e espaça a câmera com defeito): a tela não tira outra
+            if guardada: return guardada[1]
+            raise ErroCamera('Aguardando a primeira foto.')
         if guardada and time.monotonic() - guardada[0] < idade: return guardada[1]
         cam = self.b.cameras(camera_id)
         if not cam: raise ErroCamera('Câmera não encontrada.')

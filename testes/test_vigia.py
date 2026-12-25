@@ -112,6 +112,11 @@ class TesteVigia(unittest.TestCase):
         n = self.cam.pedidos
         self.assertEqual(self.v.foto_atual(self.c, idade=60)[:2], b'\xff\xd8')
         self.assertEqual(self.cam.pedidos, n)  # a foto que a vigia já tirou: nenhuma a mais
+    def test_foto_atual_nao_pesa_na_camera_vigiada(self):
+        self.assertTrue(esperar(lambda: self.cam.pedidos >= 1)); time.sleep(.1)
+        with self.v.trava: n = self.cam.pedidos
+        for _ in range(5): self.assertEqual(self.v.foto_atual(self.c, idade=0)[:2], b'\xff\xd8')
+        self.assertLessEqual(self.cam.pedidos - n, 1)  # no máximo a da própria vigia, nenhuma pela tela
     def test_foto_atual_tira_nova_quando_velha(self):
         self.desligar_todas(); n = self.cam.pedidos
         self.cam.img = np.random.default_rng(2).integers(0, 255, (720, 1280, 3), np.uint8)
