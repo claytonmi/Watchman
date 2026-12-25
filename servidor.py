@@ -63,7 +63,7 @@ class Api:
                     cameras=self.b.ler('SELECT id, nome, tipo FROM camera ORDER BY nome COLLATE NOCASE'))
 
     def registros(self, qual):
-        return self.b.ler('SELECT r.id, r.criado, r.motivo, r.texto, r.nota, r.arquivo IS NOT NULL foto, r.resposta, i.nome '
+        return self.b.ler('SELECT r.id, r.criado, r.motivo, r.texto, r.nota, r.arquivo IS NOT NULL foto, r.resposta, i.nome, r.impressora_id, i.emissor_id '
                           f'FROM registro r JOIN impressora i ON i.id=r.impressora_id WHERE {LISTAS[qual]} ORDER BY r.id DESC LIMIT 60')
 
     def foto_da_camera(self, id):

@@ -95,6 +95,12 @@ class TesteServidor(unittest.TestCase):
         s, corpo = self.pedir(f"/api/camera/{c['id']}/atual"); self.assertEqual(s, 400); self.assertIn('Sem conexão', json.loads(corpo)['erro'])
     def test_versao_na_tela(self):
         self.assertEqual(json.loads(self.pedir('/api/estado')[1])['versao'], VERSAO)
+    def test_registros_trazem_a_impressora(self):
+        c = self.b.salvar_camera('C', 'webcam', '0')
+        i = self.b.rodar("INSERT INTO impressora(nome,camera_id,emissor_id) VALUES('Ender',?,4)", c)
+        a = self.b.registrar(i, 'aviso', 'x', .9)
+        l = json.loads(self.pedir('/api/registros?lista=conferir')[1])
+        self.assertEqual([(r['id'], r['impressora_id'], r['emissor_id']) for r in l], [(a, i, 4)])
 
 
 class TesteConferir(unittest.TestCase):
