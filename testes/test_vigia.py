@@ -1,11 +1,11 @@
-import json, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
+import json, socketserver, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import cv2, numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from nucleo import cofre
 from nucleo.banco import Banco
-from nucleo.cameras import ErroCamera, foto_http, recortar, tapada, validar
+from nucleo.cameras import ErroCamera, foto_http, foto_rtsp, recortar, tapada, validar
 from nucleo.regra import Regra
 from nucleo.ritmo import intervalo, maximo
 from nucleo.modelo import ARQUIVO, ModeloObico
@@ -33,6 +33,26 @@ class CameraFalsa(BaseHTTPRequestHandler):
             else: self.wfile.write(JPG)
         except OSError: pass
     def log_message(self, *a): pass
+
+
+class RtspFalsa(socketserver.StreamRequestHandler):
+    """Câmera que conversa, mas nunca manda vídeo: o caminho do endereço diz onde ela recusa."""
+    def handle(self):
+        try:
+            while linha := self.rfile.readline().decode():
+                metodo, url, _ = linha.split(); seq = ''
+                while (c := self.rfile.readline().decode().strip()):
+                    if c.lower().startswith('cseq'): seq = c
+                codigo, extra, corpo = '200 OK', '', ''
+                if metodo == 'DESCRIBE' and '/senha' in url: codigo = '401 Unauthorized'
+                elif metodo == 'DESCRIBE' and '/nada' in url: codigo = '404 Not Found'
+                elif metodo == 'DESCRIBE':
+                    corpo = 'v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=x\r\nt=0 0\r\na=control:*\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=control:trackID=1\r\n'
+                    extra = 'Content-Type: application/sdp\r\n'
+                elif metodo == 'SETUP': extra = 'Session: 1\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n'
+                elif metodo == 'PLAY': codigo = '250 ERROR'
+                self.wfile.write(f'RTSP/1.0 {codigo}\r\n{seq}\r\n{extra}Content-Length: {len(corpo)}\r\n\r\n{corpo}'.encode())
+        except (OSError, ValueError): pass
 
 
 class Fixas:
@@ -83,6 +103,20 @@ class TesteCameras(unittest.TestCase):
         for e, m in ((f'http://{self.u}/senha', 'recusados'), (f'http://{self.u}/texto', 'não enviou'), ('http://x:segredo@127.0.0.1:9/', 'Sem conexão')):
             with self.assertRaises(ErroCamera) as c: foto_http(e, 3)
             self.assertIn(m, str(c.exception)); self.assertNotIn('segredo', str(c.exception))
+    def test_rtsp_diz_por_que_nao_veio_imagem(self):
+        with socketserver.ThreadingTCPServer(('127.0.0.1', 0), RtspFalsa) as s:
+            s.daemon_threads = True; threading.Thread(target=s.serve_forever, daemon=True).start()
+            u = f'127.0.0.1:{s.server_address[1]}'
+            casos = ((f'rtsp://{u}/user=a_password=segredo_channel=0_stream=1&onvif=0.sdp', 'Tente stream=0 no lugar de stream=1'),
+                     (f'rtsp://{u}/user=a_password=segredo_channel=0_stream=0.sdp', 'não mandou a imagem deste canal'),
+                     (f'rtsp://{u}/senha', 'pede usuário e senha'),
+                     (f'rtsp://ana:segredo@{u}/senha', 'Confira o usuário, a senha e o canal'),
+                     (f'rtsp://{u}/nada', 'Confira o usuário, a senha e o canal'),
+                     ('rtsp://ana:segredo@127.0.0.1:9/x', 'Sem conexão com a câmera.'))
+            for e, m in casos:
+                with self.assertRaises(ErroCamera) as c: foto_rtsp(e)
+                with self.subTest(m): self.assertIn(m, str(c.exception)); self.assertNotIn('segredo', str(c.exception))
+            s.shutdown()
     def test_camera_que_pinga_tem_prazo(self):
         t = time.monotonic()
         with self.assertRaises(ErroCamera): foto_http(f'http://{self.u}/pingando', 1)

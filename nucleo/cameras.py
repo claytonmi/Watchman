@@ -1,11 +1,12 @@
 """Tira UMA foto de uma câmera: webcam, foto/MJPEG por link (http) ou RTSP.
 Os erros nunca trazem o endereço, que pode ter senha."""
-import threading, time, urllib.error, urllib.request
+import re, socket, threading, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as Demorou
 from urllib.parse import unquote, urlsplit, urlunsplit
 import cv2, numpy as np
 
 PRAZO = 6.0
+PRAZO_MOTIVO = 3.0
 MAXIMO = 15 * 2**20
 
 
@@ -69,6 +70,28 @@ def foto_http(endereco, prazo=PRAZO):
         raise ErroCamera('Sem conexão com a câmera.') from None
 
 
+def motivo_rtsp(endereco):
+    """Por que o vídeo não veio: pergunta direto à câmera, que o OpenCV só diz que não abriu."""
+    try:
+        u = urlsplit(endereco)
+        limpo = urlunsplit((u.scheme, u.netloc.rsplit('@', 1)[-1], u.path or '/', u.query, ''))
+        with socket.create_connection((u.hostname, u.port or 554), PRAZO_MOTIVO) as s:
+            s.settimeout(PRAZO_MOTIVO)
+            s.sendall(f'DESCRIBE {limpo} RTSP/1.0\r\nCSeq: 1\r\nAccept: application/sdp\r\n\r\n'.encode())
+            r = re.match(rb'RTSP/\d\.\d (\d{3})', s.recv(4096))
+    except (OSError, ValueError):
+        return 'Sem conexão com a câmera.'
+    if not r:
+        return 'Sem conexão com a câmera.'
+    if r[1] == b'401' and not u.username:
+        return 'A câmera pede usuário e senha. Coloque os dois no endereço.'
+    if r[1] != b'200':
+        return 'A câmera respondeu, mas não mandou a imagem. Confira o usuário, a senha e o canal no endereço.'
+    dica = (' Tente stream=0 no lugar de stream=1.' if re.search(r'stream=1(?!\d)', endereco)
+            else ' Tente outro canal no endereço.')
+    return 'A câmera respondeu, mas não mandou a imagem deste canal.' + dica
+
+
 def foto_rtsp(endereco):
     c = cv2.VideoCapture()
     try:
@@ -80,7 +103,7 @@ def foto_rtsp(endereco):
     finally:
         c.release()
     if not ok:
-        raise ErroCamera('Sem conexão com a câmera.')
+        raise ErroCamera(motivo_rtsp(endereco))
     return img
 
 
